@@ -148,6 +148,34 @@
     .editing .divider-delete-btn {
       display: flex; /* Shown when edit mode is active */
     }
+
+    /* Hide / show flavour toggle (edit mode only) */
+    .hide-toggle {
+      display: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid rgba(61,43,31,0.12);
+      background: #F4EFEA;
+      color: #3D2B1F;
+      font-size: 13px;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      margin-right: 2px;
+    }
+    .editing .hide-toggle { display: flex; }
+    .draggable-row.is-hidden {
+      opacity: 0.45;
+      background: rgba(239, 236, 230, 0.8);
+      border-style: dashed;
+    }
+    .draggable-row.is-hidden .flavor-name { text-decoration: line-through; }
+    .draggable-row.is-hidden .hide-toggle {
+      background: rgba(235, 131, 52, 0.15);
+      color: #EB8334;
+      border-color: rgba(235, 131, 52, 0.4);
+    }
     
     .drag-handle:active {
       cursor: grabbing;
@@ -371,6 +399,7 @@
       box-shadow: none;
     }
     .compact .controls > div:last-child,
+    .compact .hide-toggle,
     .compact .drag-handle,
     .compact .divider-delete-btn {
       display: none !important;
@@ -554,6 +583,7 @@
     
     window.flavors.forEach(item => {
       if (item.capacity === undefined) item.capacity = 15;
+      item.hidden = !!item.hidden;
     });
 
     let db = null;
@@ -582,6 +612,7 @@
         btn.classList.remove('active');
         grid.classList.remove('editing');
       }
+      renderFlavors();
     };
 
     async function initApp() {
@@ -623,6 +654,7 @@
           snapshot.forEach(docSnap => {
             const data = docSnap.data();
             if (data.capacity === undefined) data.capacity = 15;
+            data.hidden = !!data.hidden;
             list.push({ id: docSnap.id, ...data });
           });
           list.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
@@ -652,7 +684,8 @@
             stock: item.stock,
             capacity: item.capacity,
             order: item.order, 
-            isDivider: !!item.isDivider 
+            isDivider: !!item.isDivider,
+            hidden: !!item.hidden
           });
         });
         await batch.commit();
@@ -691,7 +724,7 @@
         if (item.capacity === undefined) item.capacity = 15;
       });
 
-      const nonDividers = window.flavors.filter(f => !f.isDivider);
+      const nonDividers = window.flavors.filter(f => !f.isDivider && !f.hidden);
       const totalStock = nonDividers.reduce((acc, curr) => acc + (Number(curr.stock) || 0), 0);
 
       const statTotalStock = document.getElementById('statTotalStock');
@@ -700,7 +733,10 @@
       if (statTotalStock) statTotalStock.innerText = totalStock;
       if (statTotalFlavors) statTotalFlavors.innerText = nonDividers.length;
 
-      if (window.flavors.length === 0) {
+      // Hidden flavours only show while editing
+      const visibleItems = isEditing ? window.flavors : window.flavors.filter(f => !f.hidden);
+
+      if (visibleItems.length === 0) {
         grid.innerHTML = '';
         if (emptyState) emptyState.classList.remove('hidden');
         return;
@@ -708,7 +744,7 @@
         if (emptyState) emptyState.classList.add('hidden');
       }
 
-      grid.innerHTML = window.flavors.map((item) => {
+      grid.innerHTML = visibleItems.map((item) => {
         if (item.isDivider) {
           return `
             <div data-id="${item.id}" class="divider-row" data-divider-id="${item.id}">
@@ -721,13 +757,14 @@
         }
 
         return `
-          <div data-id="${item.id}" class="draggable-row" data-flavor-id="${item.id}">
+          <div data-id="${item.id}" class="draggable-row${item.hidden ? ' is-hidden' : ''}" data-flavor-id="${item.id}">
             <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;">
               <div class="drag-handle"><i class="fa-solid fa-grip-vertical"></i></div>
               <h2 class="flavor-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h2>
             </div>
 
             <div class="controls">
+              <button onclick="event.stopPropagation(); toggleHidden('${item.id}')" class="btn-press hide-toggle" title="${item.hidden ? 'Show flavour' : 'Hide flavour'}"><i class="fa-solid ${item.hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button>
               <div class="stock-box">
                 <span class="stock-num">${item.stock}</span>
                 <span class="capacity-num">(${item.capacity})</span>
@@ -854,6 +891,19 @@
       }
     };
 
+    window.toggleHidden = async function(id) {
+      const item = window.flavors.find(f => f.id === id);
+      if (!item) return;
+      item.hidden = !item.hidden;
+      saveToLocalStorage();
+      renderFlavors();
+      if (db) {
+        try {
+          await updateDoc(doc(db, 'icecream_flavors', id), { hidden: item.hidden });
+        } catch (err) { console.error(err); }
+      }
+    };
+
     window.openEditModal = function(id) {
       const item = window.flavors.find(f => f.id === id);
       if (!item) return;
@@ -926,7 +976,7 @@
 
       const newId = 'f_' + Date.now();
       const newOrder = window.flavors.length;
-      const newFlavor = { id: newId, name, stock, capacity, order: newOrder, isDivider: false };
+      const newFlavor = { id: newId, name, stock, capacity, order: newOrder, isDivider: false, hidden: false };
 
       window.flavors.push(newFlavor);
       saveToLocalStorage();
@@ -935,7 +985,7 @@
 
       if (db) {
         try {
-          await setDoc(doc(db, 'icecream_flavors', newId), { name, stock, capacity, order: newOrder, isDivider: false });
+          await setDoc(doc(db, 'icecream_flavors', newId), { name, stock, capacity, order: newOrder, isDivider: false, hidden: false });
         } catch (err) { console.error(err); }
       }
     };
@@ -955,7 +1005,7 @@
       }
 
       grid.classList.add('compact');
-      const n = window.flavors.filter(f => !f.isDivider).length;
+      const n = window.flavors.filter(f => !f.isDivider && !f.hidden).length;
       if (!n) return;
 
       window.scrollTo(0, 0);
